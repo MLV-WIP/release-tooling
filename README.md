@@ -87,9 +87,11 @@ jobs:
 ## Versioning policy
 
 - Canonical SemVer: **main only** via semantic-release → GitHub Release + `v*` tag.
+- **Every merge to `main` that introduces commits cuts at least a patch** (`vX.Y.Z` tag). `feat` → minor, `fix`/`perf` → patch, breaking (`!` / `BREAKING CHANGE`, including on chore-class types) → major. Types the conventionalcommits preset would otherwise skip (`chore`, `docs`, `ci`, `refactor`, `style`, `test`, `build`) are mapped to **patch** in `release.config.cjs` (after an explicit breaking→major rule so they cannot downgrade a major).
 - Feature/PR identity: `git describe --tags --match 'v*'`.
-- Release notes: GitHub Releases only.
+- Release notes: GitHub Releases for every version (same as spa); the hard requirement is the git tag.
 - Commits: Conventional Commits; prefer rebase merge into `main`.
+
 
 ## Local install (optional)
 

@@ -16,14 +16,20 @@ const gitAssets = (process.env.RELEASE_GIT_ASSETS || '')
 /** Types that default conventionalcommits leaves non-releasing. */
 const patchTypes = ['build', 'chore', 'ci', 'docs', 'refactor', 'style', 'test'];
 
-const releaseRules = patchTypes.map((type) => ({ type, release: 'patch' }));
+// Custom releaseRules are matched before the preset. Put breaking first so a
+// `refactor!` / `chore!` (or BREAKING CHANGE footer on these types) still cuts
+// a major instead of matching the type→patch rule below.
+const releaseRules = [
+  { breaking: true, release: 'major' },
+  ...patchTypes.map((type) => ({ type, release: 'patch' })),
+];
 
 const plugins = [
   [
     '@semantic-release/commit-analyzer',
     {
       preset: 'conventionalcommits',
-      // Applied before preset rules (feat/fix/perf/breaking stay as usual).
+      // Applied before preset rules (feat/fix/perf stay as usual; breaking above).
       releaseRules,
     },
   ],

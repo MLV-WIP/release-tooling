@@ -33,27 +33,57 @@ function runCommitlint(message) {
   };
 }
 
+function releasePluginConfig(pluginName) {
+  const releaseConfig = require(path.join(root, 'release.config.cjs'));
+  const plugin = releaseConfig.plugins.find(
+    (p) => Array.isArray(p) && p[0] === pluginName
+  );
+  if (!plugin) {
+    throw new Error(`release.config.cjs missing ${pluginName} plugin`);
+  }
+  return plugin[1];
+}
+
+function commitsFromMessages(messages) {
+  return messages.map((message, i) => ({
+    hash: String(i).padStart(40, '0'),
+    message,
+  }));
+}
+
 async function analyzeMessages(messages) {
   const { analyzeCommits } = await import(
     path.join(root, 'node_modules', '@semantic-release/commit-analyzer', 'index.js')
   );
-  const releaseConfig = require(path.join(root, 'release.config.cjs'));
-  const analyzerPlugin = releaseConfig.plugins.find(
-    (p) => Array.isArray(p) && p[0] === '@semantic-release/commit-analyzer'
-  );
-  if (!analyzerPlugin) {
-    throw new Error('release.config.cjs missing @semantic-release/commit-analyzer plugin');
-  }
-  const pluginConfig = analyzerPlugin[1];
-  const commits = messages.map((message, i) => ({
-    hash: String(i).padStart(40, '0'),
-    message,
-  }));
+  const pluginConfig = releasePluginConfig('@semantic-release/commit-analyzer');
   const logger = {
     log() {},
     error() {},
   };
-  return analyzeCommits(pluginConfig, { commits, cwd: root, logger });
+  return analyzeCommits(pluginConfig, {
+    commits: commitsFromMessages(messages),
+    cwd: root,
+    logger,
+  });
+}
+
+async function generateNotes(messages) {
+  const { generateNotes } = await import(
+    path.join(root, 'node_modules', '@semantic-release/release-notes-generator', 'index.js')
+  );
+  const pluginConfig = releasePluginConfig('@semantic-release/release-notes-generator');
+  const logger = {
+    log() {},
+    error() {},
+  };
+  return generateNotes(pluginConfig, {
+    commits: commitsFromMessages(messages),
+    cwd: root,
+    logger,
+    options: { repositoryUrl: 'https://github.com/MLV-WIP/release-tooling.git' },
+    lastRelease: { gitTag: 'v0.0.0', gitHead: 'a'.repeat(40), version: '0.0.0' },
+    nextRelease: { gitTag: 'v0.1.0', gitHead: 'b'.repeat(40), version: '0.1.0' },
+  });
 }
 
 async function main() {
@@ -115,13 +145,32 @@ async function main() {
   }
 
   // --- changelog types include hidden merge ---
-  const { changelogTypes } = require(path.join(root, 'commit-types.cjs'));
+  const { changelogTypes, notesIgnoreCommits } = require(path.join(root, 'commit-types.cjs'));
   const types = changelogTypes();
   const mergeEntry = types.find((t) => t.type === 'merge');
   if (mergeEntry && mergeEntry.hidden === true) {
     pass('changelog types include { type: merge, hidden: true }');
   } else {
     fail(`changelog types missing hidden merge: ${JSON.stringify(mergeEntry)}`);
+  }
+
+  const ignoreRe = new RegExp(notesIgnoreCommits());
+  if (ignoreRe.test('merge!: bang') && ignoreRe.test('merge(islab): x') && !ignoreRe.test('feat: y')) {
+    pass('notesIgnoreCommits matches merge subjects only');
+  } else {
+    fail(`notesIgnoreCommits regex unexpected: ${notesIgnoreCommits()}`);
+  }
+
+  // --- release notes: merge! must not leak into BREAKING CHANGES ---
+  const notes = await generateNotes([
+    'merge!: should stay out of notes',
+    'merge(islab): integrate\n\nBREAKING CHANGE: also stay out',
+    'feat(api): real feature',
+  ]);
+  if (/real feature/i.test(notes) && !/should stay out/i.test(notes) && !/also stay out/i.test(notes)) {
+    pass('release notes omit merge! / merge+BREAKING; keep feat');
+  } else {
+    fail(`release notes leaked merge or dropped feat:\n${notes}`);
   }
 
   if (process.exitCode) {

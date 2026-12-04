@@ -8,7 +8,7 @@
  * from the commits being integrated. Other types the conventionalcommits preset
  * would skip (chore, docs, ci, …) map to patch via commit-types.cjs.
  */
-const { releaseRules, changelogTypes } = require('./commit-types.cjs');
+const { releaseRules, changelogTypes, notesIgnoreCommits } = require('./commit-types.cjs');
 
 const prepareCmd = process.env.RELEASE_PREPARE_CMD || '';
 const gitAssets = (process.env.RELEASE_GIT_ASSETS || '')
@@ -32,6 +32,9 @@ const plugins = [
       preset: 'conventionalcommits',
       presetConfig: {
         types: changelogTypes(),
+        // Drop lint-only subjects before the writer; hidden alone is not enough
+        // when a merge commit carries breaking notes (preset still surfaces them).
+        ignoreCommits: notesIgnoreCommits(),
       },
     },
   ],

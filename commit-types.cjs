@@ -96,6 +96,20 @@ function changelogTypes() {
   return [...releasing, ...hidden];
 }
 
+/**
+ * Regex source for conventionalcommits `ignoreCommits`.
+ *
+ * Needed because the preset still emits *hidden* types when they carry
+ * breaking notes (`!` / BREAKING CHANGE). Drop lint-only subjects entirely
+ * from release notes (including merge!), matching silent release policy.
+ *
+ * @returns {string}
+ */
+function notesIgnoreCommits() {
+  const types = none.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return `^(?:${types})(?:\\([^)]*\\))?(!)?:`;
+}
+
 module.exports = {
   minor,
   patch,
@@ -104,4 +118,5 @@ module.exports = {
   releasingTypes,
   releaseRules,
   changelogTypes,
+  notesIgnoreCommits,
 };

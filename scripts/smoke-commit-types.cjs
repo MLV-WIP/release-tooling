@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 /**
  * Smoke checks for commit-types.cjs wiring:
- * - merge(…) passes commitlint; free-form / unknown types still fail
- * - lone merge → no release (including merge!)
- * - feat → minor; chore → patch; chore! → major
+ * - every allowed type passes commitlint; free-form / unknown / empty still fail
+ * - analyzer: none → no release; minor → minor; patch → patch; chore! → major
+ * - notes omit breaking merge subjects
+ *
+ * Does not tag, publish, or invoke semantic-release CLI.
  */
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const commitlintBin = path.join(root, 'node_modules', '.bin', 'commitlint');
+const { minor, patch, none, allTypes } = require(path.join(root, 'commit-types.cjs'));
 
 function fail(msg) {
   console.error(`FAIL: ${msg}`);
@@ -86,63 +89,65 @@ async function generateNotes(messages) {
   });
 }
 
+function expectLint(message, expectOk) {
+  const { status, stderr, stdout } = runCommitlint(message);
+  const ok = status === 0;
+  if (ok === expectOk) {
+    pass(`commitlint ${expectOk ? 'accepts' : 'rejects'}: ${JSON.stringify(message)}`);
+  } else {
+    fail(
+      `commitlint expected ${expectOk ? 'pass' : 'fail'} for ${JSON.stringify(message)} ` +
+        `(status=${status})\n${stdout}${stderr}`
+    );
+  }
+}
+
+async function expectAnalyze(messages, expect, label) {
+  const got = await analyzeMessages(messages);
+  const normalized = got == null ? null : got;
+  if (normalized === expect) {
+    pass(`analyzer ${label}`);
+  } else {
+    fail(`analyzer ${label}: expected ${JSON.stringify(expect)}, got ${JSON.stringify(got)}`);
+  }
+}
+
 async function main() {
-  // --- commitlint ---
-  const lintCases = [
-    { message: 'merge(islab): integrate spike', expectOk: true },
-    { message: 'merge: integrate without scope', expectOk: true },
-    { message: 'feat(api): add endpoint', expectOk: true },
-    { message: 'Stage B1: not conventional', expectOk: false },
-    { message: 'unknown(scope): nope', expectOk: false },
-  ];
+  // --- commitlint: one accept per allowed type + rejects ---
+  for (const type of allTypes()) {
+    expectLint(`${type}: smoke fixture for ${type}`, true);
+  }
+  // Scope optional on merge (already covered above without scope); with scope too.
+  expectLint('merge(islab): integrate spike', true);
 
-  for (const { message, expectOk } of lintCases) {
-    const { status, stderr, stdout } = runCommitlint(message);
-    const ok = status === 0;
-    if (ok === expectOk) {
-      pass(`commitlint ${expectOk ? 'accepts' : 'rejects'}: ${JSON.stringify(message)}`);
-    } else {
-      fail(
-        `commitlint expected ${expectOk ? 'pass' : 'fail'} for ${JSON.stringify(message)} ` +
-          `(status=${status})\n${stdout}${stderr}`
-      );
-    }
+  expectLint('Stage B1: not conventional', false);
+  expectLint('unknown(scope): nope', false);
+  expectLint('feat: ', false); // empty subject
+  expectLint('', false);
+
+  // --- commit-analyzer: every allowed type's SemVer tier ---
+  for (const type of none) {
+    await expectAnalyze([`${type}: lint only`], null, `lone ${type} → no release`);
+  }
+  for (const type of minor) {
+    await expectAnalyze([`${type}: minor bump`], 'minor', `${type} → minor`);
+  }
+  for (const type of patch) {
+    await expectAnalyze([`${type}: patch bump`], 'patch', `${type} → patch`);
   }
 
-  // --- commit-analyzer via release.config releaseRules ---
-  const analyzerCases = [
-    { messages: ['merge(islab): integrate spike'], expect: null, label: 'lone merge → no release' },
-    {
-      messages: ['merge!: integrate with bang'],
-      expect: null,
-      label: 'merge! → no release (lint-only stays silent)',
-    },
-    {
-      messages: ['merge(islab): integrate\n\nBREAKING CHANGE: should not bump'],
-      expect: null,
-      label: 'merge + BREAKING footer → no release',
-    },
-    { messages: ['feat(api): add thing'], expect: 'minor', label: 'feat → minor' },
-    { messages: ['fix: bug'], expect: 'patch', label: 'fix → patch' },
-    { messages: ['chore: tooling'], expect: 'patch', label: 'chore → patch' },
-    { messages: ['chore!: break'], expect: 'major', label: 'chore! → major' },
-    {
-      messages: ['merge(islab): integrate', 'feat(api): real change'],
-      expect: 'minor',
-      label: 'merge + feat → minor',
-    },
-  ];
-
-  for (const { messages, expect, label } of analyzerCases) {
-    const got = await analyzeMessages(messages);
-    // analyzeCommits returns null when no release; undefined shouldn't happen
-    const normalized = got == null ? null : got;
-    if (normalized === expect) {
-      pass(`analyzer ${label}`);
-    } else {
-      fail(`analyzer ${label}: expected ${JSON.stringify(expect)}, got ${JSON.stringify(got)}`);
-    }
-  }
+  await expectAnalyze(['merge!: integrate with bang'], null, 'merge! → no release');
+  await expectAnalyze(
+    ['merge(islab): integrate\n\nBREAKING CHANGE: should not bump'],
+    null,
+    'merge + BREAKING footer → no release'
+  );
+  await expectAnalyze(['chore!: break'], 'major', 'chore! → major');
+  await expectAnalyze(
+    ['merge(islab): integrate', 'feat(api): real change'],
+    'minor',
+    'merge + feat → minor'
+  );
 
   // --- changelog types include hidden merge ---
   const { changelogTypes, notesIgnoreCommits } = require(path.join(root, 'commit-types.cjs'));

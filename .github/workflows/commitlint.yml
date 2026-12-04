@@ -10,10 +10,12 @@ on:
         required: false
         default: true
       tooling-ref:
-        description: Ref of MLV-WIP/release-tooling
+        description: >
+          Ref of MLV-WIP/release-tooling to install configs/deps from.
+          Keep this aligned with the workflow `uses:` pin (same tag).
         type: string
         required: false
-        default: v1.0.0
+        default: v1.2.0
 
 permissions:
   contents: read

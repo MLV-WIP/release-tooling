@@ -21,10 +21,14 @@ on:
         required: false
         default: ""
       tooling-ref:
-        description: Ref of MLV-WIP/release-tooling to install from
+        description: >
+          Ref of MLV-WIP/release-tooling to install configs/deps from.
+          Keep this aligned with the workflow `uses:` pin (same tag).
         type: string
         required: false
-        default: v1.1.0
+        # Latest published tag at time of edit; bump again when cutting the
+        # release that ships commit-types.cjs so defaults stay coherent.
+        default: v1.2.0
       github-app-environment:
         description: >
           Caller-repo Environment that holds RELEASE_APP_CLIENT_ID (var) and
@@ -105,7 +109,28 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$GITHUB_WORKSPACE/.release-tooling/node_modules/.bin:$PATH"
-          # Run from consumer root so git ops apply to the project; load config from tooling.
+          # Run from consumer root so git ops apply to the project. Copy the pinned
+          # tooling config into the consumer root so cosmiconfig finds it here.
+          # Sibling modules (commit-types.cjs) are copied only when present so a
+          # newer workflow YAML still works if tooling-ref points at an older tag
+          # whose release.config.cjs is self-contained. Prefer keeping tooling-ref
+          # aligned with the workflow uses: pin.
+          #
+          # rm -rf destinations first: GNU cp into an existing *directory* named
+          # commit-types.cjs (or release.config.cjs) would copy *into* it and
+          # leave consumer-tree JS loadable under the App token.
+          rm -rf ./release.config.cjs ./commit-types.cjs
           cp .release-tooling/release.config.cjs ./release.config.cjs
+          if [[ -f .release-tooling/commit-types.cjs ]]; then
+            cp .release-tooling/commit-types.cjs ./commit-types.cjs
+          fi
+          if [[ ! -f ./release.config.cjs ]]; then
+            echo "expected release.config.cjs to be a regular file after copy" >&2
+            exit 1
+          fi
+          if [[ -e ./commit-types.cjs && ! -f ./commit-types.cjs ]]; then
+            echo "commit-types.cjs must be a regular file after copy" >&2
+            exit 1
+          fi
           semantic-release
-          rm -f ./release.config.cjs
+          rm -rf ./release.config.cjs ./commit-types.cjs

@@ -9,7 +9,8 @@
   "scripts": {
     "release": "semantic-release",
     "release:dry-run": "semantic-release --dry-run",
-    "commitlint": "commitlint"
+    "commitlint": "commitlint",
+    "smoke:commit-types": "node scripts/smoke-commit-types.cjs"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.8.1",

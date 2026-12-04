@@ -115,9 +115,22 @@ jobs:
           # newer workflow YAML still works if tooling-ref points at an older tag
           # whose release.config.cjs is self-contained. Prefer keeping tooling-ref
           # aligned with the workflow uses: pin.
+          #
+          # rm -rf destinations first: GNU cp into an existing *directory* named
+          # commit-types.cjs (or release.config.cjs) would copy *into* it and
+          # leave consumer-tree JS loadable under the App token.
+          rm -rf ./release.config.cjs ./commit-types.cjs
           cp .release-tooling/release.config.cjs ./release.config.cjs
           if [[ -f .release-tooling/commit-types.cjs ]]; then
             cp .release-tooling/commit-types.cjs ./commit-types.cjs
           fi
+          if [[ ! -f ./release.config.cjs ]]; then
+            echo "expected release.config.cjs to be a regular file after copy" >&2
+            exit 1
+          fi
+          if [[ -e ./commit-types.cjs && ! -f ./commit-types.cjs ]]; then
+            echo "commit-types.cjs must be a regular file after copy" >&2
+            exit 1
+          fi
           semantic-release
-          rm -f ./release.config.cjs ./commit-types.cjs
+          rm -rf ./release.config.cjs ./commit-types.cjs

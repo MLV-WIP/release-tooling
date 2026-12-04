@@ -77,6 +77,7 @@ jobs:
 | Shared (`release-tooling`) | Per consumer |
 |----------------------------|--------------|
 | `package.json` + lockfile, Node deps | No Node project required |
+| `commit-types.cjs` (SemVer tiers + lint-only types) | — |
 | Default `release.config.cjs` | Optional overrides via workflow inputs |
 | `commitlint.config.cjs` | — |
 | Reusable workflows `semantic-release.yml`, `commitlint.yml` | Thin `.github/workflows/*.yml` callers |
@@ -87,10 +88,10 @@ jobs:
 ## Versioning policy
 
 - Canonical SemVer: **main only** via semantic-release → GitHub Release + `v*` tag.
-- **Every merge to `main` that introduces commits cuts at least a patch** (`vX.Y.Z` tag). `feat` → minor, `fix`/`perf` → patch, breaking (`!` / `BREAKING CHANGE`, including on chore-class types) → major. Types the conventionalcommits preset would otherwise skip (`chore`, `docs`, `ci`, `refactor`, `style`, `test`, `build`) are mapped to **patch** in `release.config.cjs` (after an explicit breaking→major rule so they cannot downgrade a major).
+- **Every merge to `main` that introduces *releasing* commits cuts at least a patch** (`vX.Y.Z` tag). `feat` → minor, `fix`/`perf` → patch, breaking (`!` / `BREAKING CHANGE` on releasing types, including chore-class) → major. Types the conventionalcommits preset would otherwise skip (`chore`, `docs`, `ci`, `refactor`, `style`, `test`, `build`) are mapped to **patch** via `commit-types.cjs`. Lint-only type `merge` is commitlint-allowed but **never** cuts a release on its own (including `merge!`); bumps come from the commits being integrated.
 - Feature/PR identity: `git describe --tags --match 'v*'`.
-- Release notes: GitHub Releases for every version (same as spa); the hard requirement is the git tag.
-- Commits: Conventional Commits; prefer rebase merge into `main`.
+- Release notes: GitHub Releases for every version (same as spa); the hard requirement is the git tag. `merge` is hidden from notes.
+- Commits: Conventional Commits; prefer rebase merge into `main`. Allowed types (and SemVer impact) live in `commit-types.cjs`.
 
 
 ## Local install (optional)

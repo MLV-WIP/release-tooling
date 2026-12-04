@@ -2,35 +2,28 @@
  * Default semantic-release config for MLV-WIP consumers.
  * prepareCmd / git assets come from env set by the reusable workflow.
  *
- * Policy: every merge to main that introduces commits cuts at least a patch
- * tag. feat → minor, fix/perf → patch, BREAKING CHANGE → major (preset).
- * Types that the conventionalcommits preset would otherwise ignore are mapped
- * to patch so tooling/docs/ci-only merges still produce a v* tag.
+ * Policy: every merge to main that introduces *releasing* commits cuts at least
+ * a patch tag. feat → minor, fix/perf → patch, BREAKING CHANGE on releasing
+ * types → major. Lint-only types (merge) never bump on their own — bumps come
+ * from the commits being integrated. Other types the conventionalcommits preset
+ * would skip (chore, docs, ci, …) map to patch via commit-types.cjs.
  */
+const { releaseRules, changelogTypes } = require('./commit-types.cjs');
+
 const prepareCmd = process.env.RELEASE_PREPARE_CMD || '';
 const gitAssets = (process.env.RELEASE_GIT_ASSETS || '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
 
-/** Types that default conventionalcommits leaves non-releasing. */
-const patchTypes = ['build', 'chore', 'ci', 'docs', 'refactor', 'style', 'test'];
-
-// Custom releaseRules are matched before the preset. Put breaking first so a
-// `refactor!` / `chore!` (or BREAKING CHANGE footer on these types) still cuts
-// a major instead of matching the type→patch rule below.
-const releaseRules = [
-  { breaking: true, release: 'major' },
-  ...patchTypes.map((type) => ({ type, release: 'patch' })),
-];
-
 const plugins = [
   [
     '@semantic-release/commit-analyzer',
     {
       preset: 'conventionalcommits',
-      // Applied before preset rules (feat/fix/perf stay as usual; breaking above).
-      releaseRules,
+      // Derived from commit-types.cjs (breaking on releasing types before
+      // type→patch; none/merge → false).
+      releaseRules: releaseRules(),
     },
   ],
   [
@@ -38,20 +31,7 @@ const plugins = [
     {
       preset: 'conventionalcommits',
       presetConfig: {
-        // Include the newly releasing types in GitHub Release notes.
-        types: [
-          { type: 'feat', section: 'Features' },
-          { type: 'fix', section: 'Bug Fixes' },
-          { type: 'perf', section: 'Performance Improvements' },
-          { type: 'revert', section: 'Reverts' },
-          { type: 'docs', section: 'Documentation' },
-          { type: 'style', section: 'Styles' },
-          { type: 'chore', section: 'Maintenance' },
-          { type: 'refactor', section: 'Code Refactoring' },
-          { type: 'test', section: 'Tests' },
-          { type: 'build', section: 'Build System' },
-          { type: 'ci', section: 'Continuous Integration' },
-        ],
+        types: changelogTypes(),
       },
     },
   ],

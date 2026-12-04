@@ -8,7 +8,12 @@
  * from the commits being integrated. Other types the conventionalcommits preset
  * would skip (chore, docs, ci, …) map to patch via commit-types.cjs.
  */
-const { releaseRules, changelogTypes, notesIgnoreCommits } = require('./commit-types.cjs');
+// Resolve beside this file so a copied config in a consumer checkout still
+// loads the sibling module that was copied with it (never a pre-existing
+// consumer-tree commit-types.cjs via a different path).
+const { releaseRules, changelogTypes, notesIgnoreCommits } = require(
+  require('node:path').join(__dirname, 'commit-types.cjs')
+);
 
 const prepareCmd = process.env.RELEASE_PREPARE_CMD || '';
 const gitAssets = (process.env.RELEASE_GIT_ASSETS || '')

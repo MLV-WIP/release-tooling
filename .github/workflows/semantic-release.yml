@@ -105,7 +105,11 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$GITHUB_WORKSPACE/.release-tooling/node_modules/.bin:$PATH"
-          # Run from consumer root so git ops apply to the project; load config from tooling.
+          # Run from consumer root so git ops apply to the project. Copy the pinned
+          # tooling config *and* its sibling modules into the consumer root so
+          # cosmiconfig finds them here and relative requires cannot load
+          # consumer-tree JS under the App token.
           cp .release-tooling/release.config.cjs ./release.config.cjs
+          cp .release-tooling/commit-types.cjs ./commit-types.cjs
           semantic-release
-          rm -f ./release.config.cjs
+          rm -f ./release.config.cjs ./commit-types.cjs

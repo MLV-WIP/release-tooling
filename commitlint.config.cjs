@@ -1,4 +1,5 @@
-const { allTypes } = require('./commit-types.cjs');
+// Resolve beside this file (reusable workflow passes --config under .release-tooling/).
+const { allTypes } = require(require('node:path').join(__dirname, 'commit-types.cjs'));
 
 /** @type {import('@commitlint/types').UserConfig} */
 module.exports = {

@@ -28,7 +28,7 @@ on:
         required: false
         # Latest published tag at time of edit; bump again when cutting the
         # release that ships commit-types.cjs so defaults stay coherent.
-        default: v1.2.0
+        default: v1.3.0
       github-app-environment:
         description: >
           Caller-repo Environment that holds RELEASE_APP_CLIENT_ID (var) and

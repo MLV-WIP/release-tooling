@@ -4,7 +4,7 @@
   "description": "Shared semantic-release + commitlint tooling for MLV-WIP repos.",
   "version": "1.0.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "release": "semantic-release",

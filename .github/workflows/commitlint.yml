@@ -38,6 +38,11 @@ permissions:
 jobs:
   commitlint:
     name: Conventional Commits
+    # Deleted-branch pushes have after/sha all zeros and no tip to checkout.
+    if: >-
+      github.event_name != 'push' ||
+      (github.event.deleted != true &&
+       github.sha != '0000000000000000000000000000000000000000')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout consumer
@@ -80,52 +85,99 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+
+          run_commitlint() {
+            export PATH="$GITHUB_WORKSPACE/.release-tooling/node_modules/.bin:$PATH"
+            commitlint --config .release-tooling/commitlint.config.cjs "$@" --verbose
+          }
+
+          # --from is exclusive, so include the root commit via stdin then root..tip.
+          lint_inclusive_from_root() {
+            local tip="$1"
+            local root
+            root="$(git rev-list --max-parents=0 "$tip" | tail -n1)"
+            echo "commitlint: linting root ${root}"
+            git log -1 --format=%B "$root" | run_commitlint
+            if [[ "$root" != "$tip" ]]; then
+              echo "Linting commits ${root}..${tip}"
+              run_commitlint --from "$root" --to "$tip"
+            fi
+          }
+
+          fetch_default_branch() {
+            if [[ -n "${DEFAULT_BRANCH}" ]]; then
+              git fetch --no-tags origin \
+                "refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" 2>/dev/null || true
+            fi
+            [[ -n "${DEFAULT_BRANCH}" ]] \
+              && git rev-parse --verify "origin/${DEFAULT_BRANCH}" >/dev/null 2>&1
+          }
+
           from="${INPUT_FROM}"
           to="${INPUT_TO}"
 
-          if [[ -z "$from" || -z "$to" ]]; then
-            case "$EVENT_NAME" in
-              pull_request|pull_request_target)
-                from="${PR_BASE}"
-                to="${PR_HEAD}"
-                ;;
-              push)
-                from="${PUSH_BEFORE}"
-                to="${PUSH_SHA}"
-                ;;
-              *)
+          # Fill only missing ends so a partial override is preserved.
+          case "$EVENT_NAME" in
+            pull_request|pull_request_target)
+              [[ -z "$from" ]] && from="${PR_BASE}"
+              [[ -z "$to" ]] && to="${PR_HEAD}"
+              ;;
+            push)
+              [[ -z "$from" ]] && from="${PUSH_BEFORE}"
+              [[ -z "$to" ]] && to="${PUSH_SHA}"
+              ;;
+            *)
+              if [[ -z "$from" || -z "$to" ]]; then
                 echo "commitlint: cannot auto-resolve range for event '${EVENT_NAME}'; pass from/to inputs" >&2
                 exit 1
-                ;;
-            esac
-          fi
+              fi
+              ;;
+          esac
 
           if [[ -z "$from" || -z "$to" ]]; then
             echo "commitlint: empty from/to after event resolution" >&2
             exit 1
           fi
 
+          if [[ "$to" =~ ^0+$ ]]; then
+            echo "commitlint: to SHA is zeros (deleted ref); nothing to lint"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${to}^{commit}" 2>/dev/null; then
+            echo "commitlint: to SHA not found: ${to}" >&2
+            exit 1
+          fi
+
           # New branch / first push: github.event.before is all zeros.
           if [[ "$from" =~ ^0+$ ]]; then
-            if [[ -n "${DEFAULT_BRANCH}" ]]; then
-              git fetch --no-tags origin \
-                "refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" 2>/dev/null || true
-            fi
-            if [[ -n "${DEFAULT_BRANCH}" ]] \
-              && git rev-parse --verify "origin/${DEFAULT_BRANCH}" >/dev/null 2>&1; then
-              from="$(git merge-base "origin/${DEFAULT_BRANCH}" "$to")"
-              echo "commitlint: before was zeros; using merge-base with origin/${DEFAULT_BRANCH} → ${from}"
+            if fetch_default_branch; then
+              mb="$(git merge-base "origin/${DEFAULT_BRANCH}" "$to")"
+              if [[ "$mb" != "$to" ]]; then
+                from="$mb"
+                echo "commitlint: before was zeros; using merge-base with origin/${DEFAULT_BRANCH} → ${from}"
+              else
+                # Tip is the default branch (first push / rebuilt): lint full history.
+                echo "commitlint: before was zeros and tip is origin/${DEFAULT_BRANCH}; linting from root"
+                lint_inclusive_from_root "$to"
+                exit 0
+              fi
             else
-              # No default branch available: lint from the root of this tip's history.
-              root="$(git rev-list --max-parents=0 "$to" | tail -n1)"
-              # commitlint --from is exclusive; root has no parent, so use root^2 trick
-              # is unavailable — fall back to --last for the full reachable count.
-              count="$(git rev-list --count "$to")"
-              echo "commitlint: before was zeros and no default branch; linting last ${count} commit(s)"
-              export PATH="$GITHUB_WORKSPACE/.release-tooling/node_modules/.bin:$PATH"
-              commitlint --config .release-tooling/commitlint.config.cjs \
-                --last "$count" --verbose
+              echo "commitlint: before was zeros and no default branch; linting from root"
+              lint_inclusive_from_root "$to"
               exit 0
+            fi
+          fi
+
+          # Missing from (force-push rewrote away before) or not an ancestor → merge-base.
+          if ! git cat-file -e "${from}^{commit}" 2>/dev/null \
+            || ! git merge-base --is-ancestor "$from" "$to" 2>/dev/null; then
+            if fetch_default_branch; then
+              from="$(git merge-base "origin/${DEFAULT_BRANCH}" "$to")"
+              echo "commitlint: from missing or not ancestor of to; using merge-base with origin/${DEFAULT_BRANCH} → ${from}"
+            else
+              echo "commitlint: from (${from}) is missing or not an ancestor of to (${to}), and no default branch" >&2
+              exit 1
             fi
           fi
 
@@ -134,35 +186,8 @@ jobs:
             exit 0
           fi
 
-          if ! git cat-file -e "${from}^{commit}" 2>/dev/null; then
-            echo "commitlint: from SHA not found: ${from}" >&2
-            exit 1
-          fi
-          if ! git cat-file -e "${to}^{commit}" 2>/dev/null; then
-            echo "commitlint: to SHA not found: ${to}" >&2
-            exit 1
-          fi
-
-          # Force-push / rewritten history: before may not be an ancestor of sha.
-          if ! git merge-base --is-ancestor "$from" "$to" 2>/dev/null; then
-            if [[ -n "${DEFAULT_BRANCH}" ]]; then
-              git fetch --no-tags origin \
-                "refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" 2>/dev/null || true
-            fi
-            if [[ -n "${DEFAULT_BRANCH}" ]] \
-              && git rev-parse --verify "origin/${DEFAULT_BRANCH}" >/dev/null 2>&1; then
-              from="$(git merge-base "origin/${DEFAULT_BRANCH}" "$to")"
-              echo "commitlint: from not ancestor of to; using merge-base with origin/${DEFAULT_BRANCH} → ${from}"
-            else
-              echo "commitlint: from (${from}) is not an ancestor of to (${to})" >&2
-              exit 1
-            fi
-          fi
-
           echo "Linting commits ${from}..${to}"
-          export PATH="$GITHUB_WORKSPACE/.release-tooling/node_modules/.bin:$PATH"
-          commitlint --config .release-tooling/commitlint.config.cjs \
-            --from "$from" --to "$to" --verbose
+          run_commitlint --from "$from" --to "$to"
 
       - name: Build identity (git describe)
         if: inputs.print-git-describe

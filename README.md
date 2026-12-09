@@ -71,9 +71,12 @@ Reusable `commitlint.yml` lints a commit range. Callers usually leave `from` /
 | `push` | `github.event.before` .. `github.sha` |
 
 When `before` is all zeros (new branch), the range falls back to
-`merge-base(origin/<default_branch>, sha)..sha`. Pass explicit `from` / `to`
-inputs to override. Skip tag pushes in the caller (`tags-ignore: ['**']` or
-omit a `tags:` filter under `on.push`).
+`merge-base(origin/<default_branch>, sha)..sha`. If that merge-base is the tip
+itself (first push of the default branch) or no default branch is available,
+the workflow lints from the root commit inclusive. Partial `from` / `to`
+overrides fill only the missing end. Deleted-branch pushes are skipped (job
+`if`). Pass explicit `from` / `to` to fully override. Skip tag pushes in the
+caller (`tags-ignore: ['**']` or omit a `tags:` filter under `on.push`).
 
 ```yaml
 name: Commitlint
@@ -127,6 +130,8 @@ push-range inputs + auto-resolve behavior) so consumers can pin it.
 
 
 ## Local install (optional)
+
+Requires **Node ≥ 22.12** (`@commitlint/cli` 21.x engines).
 
 ```bash
 npm clean-install

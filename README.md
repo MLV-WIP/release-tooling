@@ -72,8 +72,10 @@ Reusable `commitlint.yml` lints a commit range. Callers usually leave `from` /
 
 When `before` is all zeros (new branch), the range falls back to
 `merge-base(origin/<default_branch>, sha)..sha`. If that merge-base is the tip
-itself (first push of the default branch) or no default branch is available,
-the workflow lints from the root commit inclusive. Partial `from` / `to`
+itself, the tip is already on the default branch (e.g. a new branch at an
+existing commit) — treat as empty unless the push event carried commits
+(`github.event.size` > 0, e.g. first push of default), in which case lint that
+push window (or from root if history is shorter). Partial `from` / `to`
 overrides fill only the missing end. Deleted-branch pushes are skipped (job
 `if`). Pass explicit `from` / `to` to fully override. Skip tag pushes in the
 caller (`tags-ignore: ['**']` or omit a `tags:` filter under `on.push`).

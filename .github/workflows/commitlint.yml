@@ -82,6 +82,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_SHA: ${{ github.sha }}
+          PUSH_SIZE: ${{ github.event.size || 0 }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
@@ -101,6 +102,22 @@ jobs:
             if [[ "$root" != "$tip" ]]; then
               echo "Linting commits ${root}..${tip}"
               run_commitlint --from "$root" --to "$tip"
+            fi
+          }
+
+          # Lint the N commits ending at tip (push event size), or from root if
+          # history is shorter than N (root in the pushed set).
+          lint_push_size_or_root() {
+            local tip="$1"
+            local size="${2:-0}"
+            if [[ "$size" =~ ^[1-9][0-9]*$ ]] \
+              && git rev-parse --verify "${tip}~${size}" >/dev/null 2>&1; then
+              from="$(git rev-parse "${tip}~${size}")"
+              echo "commitlint: linting last ${size} pushed commit(s) ${from}..${tip}"
+              run_commitlint --from "$from" --to "$tip"
+            else
+              echo "commitlint: linting from root (push size ${size})"
+              lint_inclusive_from_root "$tip"
             fi
           }
 
@@ -150,20 +167,29 @@ jobs:
           fi
 
           # New branch / first push: github.event.before is all zeros.
+          # merge-base == tip only means the tip is already on the default branch
+          # (e.g. new branch at an existing commit) — that is an empty range unless
+          # the push event itself carried commits (first push of default / rebuilt).
           if [[ "$from" =~ ^0+$ ]]; then
             if fetch_default_branch; then
               mb="$(git merge-base "origin/${DEFAULT_BRANCH}" "$to")"
               if [[ "$mb" != "$to" ]]; then
                 from="$mb"
                 echo "commitlint: before was zeros; using merge-base with origin/${DEFAULT_BRANCH} → ${from}"
+              elif [[ "${PUSH_SIZE:-0}" =~ ^[1-9][0-9]*$ ]]; then
+                echo "commitlint: before was zeros, tip on origin/${DEFAULT_BRANCH}, push size ${PUSH_SIZE}"
+                lint_push_size_or_root "$to" "$PUSH_SIZE"
+                exit 0
               else
-                # Tip is the default branch (first push / rebuilt): lint full history.
-                echo "commitlint: before was zeros and tip is origin/${DEFAULT_BRANCH}; linting from root"
-                lint_inclusive_from_root "$to"
+                echo "commitlint: before was zeros and tip already on origin/${DEFAULT_BRANCH} with no pushed commits; nothing to lint"
                 exit 0
               fi
+            elif [[ "${PUSH_SIZE:-0}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "commitlint: before was zeros, no default branch, push size ${PUSH_SIZE}"
+              lint_push_size_or_root "$to" "$PUSH_SIZE"
+              exit 0
             else
-              echo "commitlint: before was zeros and no default branch; linting from root"
+              echo "commitlint: before was zeros, no default branch, no push size; linting from root"
               lint_inclusive_from_root "$to"
               exit 0
             fi

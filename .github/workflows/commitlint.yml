@@ -1,4 +1,4 @@
-# Reusable: lint Conventional Commits on a pull request in the caller repo.
+# Reusable: lint Conventional Commits for PR or push ranges in the caller repo.
 name: commitlint (reusable)
 
 on:
@@ -15,7 +15,21 @@ on:
           Keep this aligned with the workflow `uses:` pin (same tag).
         type: string
         required: false
-        default: v1.3.0
+        default: v1.4.0
+      from:
+        description: >
+          Base SHA for commitlint --from (exclusive). Empty = auto from the
+          caller event (PR base SHA, or push github.event.before).
+        type: string
+        required: false
+        default: ""
+      to:
+        description: >
+          Head SHA for commitlint --to (inclusive). Empty = auto from the
+          caller event (PR head SHA, or github.sha).
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -24,6 +38,11 @@ permissions:
 jobs:
   commitlint:
     name: Conventional Commits
+    # Deleted-branch pushes have after/sha all zeros and no tip to checkout.
+    if: >-
+      github.event_name != 'push' ||
+      (github.event.deleted != true &&
+       github.sha != '0000000000000000000000000000000000000000')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout consumer
@@ -54,15 +73,147 @@ jobs:
             npm install
           fi
 
-      - name: Lint PR commits
+      - name: Lint commits
+        env:
+          INPUT_FROM: ${{ inputs.from }}
+          INPUT_TO: ${{ inputs.to }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+          PUSH_SIZE: ${{ github.event.size || 0 }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          echo "Linting commits ${base}..${head}"
-          export PATH="$GITHUB_WORKSPACE/.release-tooling/node_modules/.bin:$PATH"
-          commitlint --config .release-tooling/commitlint.config.cjs \
-            --from "$base" --to "$head" --verbose
+
+          run_commitlint() {
+            export PATH="$GITHUB_WORKSPACE/.release-tooling/node_modules/.bin:$PATH"
+            commitlint --config .release-tooling/commitlint.config.cjs "$@" --verbose
+          }
+
+          # --from is exclusive, so include the root commit via stdin then root..tip.
+          lint_inclusive_from_root() {
+            local tip="$1"
+            local root
+            root="$(git rev-list --max-parents=0 "$tip" | tail -n1)"
+            echo "commitlint: linting root ${root}"
+            git log -1 --format=%B "$root" | run_commitlint
+            if [[ "$root" != "$tip" ]]; then
+              echo "Linting commits ${root}..${tip}"
+              run_commitlint --from "$root" --to "$tip"
+            fi
+          }
+
+          # Lint the N commits ending at tip (push event size), or from root if
+          # history is shorter than N (root in the pushed set).
+          lint_push_size_or_root() {
+            local tip="$1"
+            local size="${2:-0}"
+            if [[ "$size" =~ ^[1-9][0-9]*$ ]] \
+              && git rev-parse --verify "${tip}~${size}" >/dev/null 2>&1; then
+              from="$(git rev-parse "${tip}~${size}")"
+              echo "commitlint: linting last ${size} pushed commit(s) ${from}..${tip}"
+              run_commitlint --from "$from" --to "$tip"
+            else
+              echo "commitlint: linting from root (push size ${size})"
+              lint_inclusive_from_root "$tip"
+            fi
+          }
+
+          fetch_default_branch() {
+            if [[ -n "${DEFAULT_BRANCH}" ]]; then
+              git fetch --no-tags origin \
+                "refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" 2>/dev/null || true
+            fi
+            [[ -n "${DEFAULT_BRANCH}" ]] \
+              && git rev-parse --verify "origin/${DEFAULT_BRANCH}" >/dev/null 2>&1
+          }
+
+          from="${INPUT_FROM}"
+          to="${INPUT_TO}"
+
+          # Fill only missing ends so a partial override is preserved.
+          case "$EVENT_NAME" in
+            pull_request|pull_request_target)
+              [[ -z "$from" ]] && from="${PR_BASE}"
+              [[ -z "$to" ]] && to="${PR_HEAD}"
+              ;;
+            push)
+              [[ -z "$from" ]] && from="${PUSH_BEFORE}"
+              [[ -z "$to" ]] && to="${PUSH_SHA}"
+              ;;
+            *)
+              if [[ -z "$from" || -z "$to" ]]; then
+                echo "commitlint: cannot auto-resolve range for event '${EVENT_NAME}'; pass from/to inputs" >&2
+                exit 1
+              fi
+              ;;
+          esac
+
+          if [[ -z "$from" || -z "$to" ]]; then
+            echo "commitlint: empty from/to after event resolution" >&2
+            exit 1
+          fi
+
+          if [[ "$to" =~ ^0+$ ]]; then
+            echo "commitlint: to SHA is zeros (deleted ref); nothing to lint"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${to}^{commit}" 2>/dev/null; then
+            echo "commitlint: to SHA not found: ${to}" >&2
+            exit 1
+          fi
+
+          # New branch / first push: github.event.before is all zeros.
+          # merge-base == tip only means the tip is already on the default branch
+          # (e.g. new branch at an existing commit) — that is an empty range unless
+          # the push event itself carried commits (first push of default / rebuilt).
+          if [[ "$from" =~ ^0+$ ]]; then
+            if fetch_default_branch; then
+              mb="$(git merge-base "origin/${DEFAULT_BRANCH}" "$to")"
+              if [[ "$mb" != "$to" ]]; then
+                from="$mb"
+                echo "commitlint: before was zeros; using merge-base with origin/${DEFAULT_BRANCH} → ${from}"
+              elif [[ "${PUSH_SIZE:-0}" =~ ^[1-9][0-9]*$ ]]; then
+                echo "commitlint: before was zeros, tip on origin/${DEFAULT_BRANCH}, push size ${PUSH_SIZE}"
+                lint_push_size_or_root "$to" "$PUSH_SIZE"
+                exit 0
+              else
+                echo "commitlint: before was zeros and tip already on origin/${DEFAULT_BRANCH} with no pushed commits; nothing to lint"
+                exit 0
+              fi
+            elif [[ "${PUSH_SIZE:-0}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "commitlint: before was zeros, no default branch, push size ${PUSH_SIZE}"
+              lint_push_size_or_root "$to" "$PUSH_SIZE"
+              exit 0
+            else
+              echo "commitlint: before was zeros, no default branch, no push size; linting from root"
+              lint_inclusive_from_root "$to"
+              exit 0
+            fi
+          fi
+
+          # Missing from (force-push rewrote away before) or not an ancestor → merge-base.
+          if ! git cat-file -e "${from}^{commit}" 2>/dev/null \
+            || ! git merge-base --is-ancestor "$from" "$to" 2>/dev/null; then
+            if fetch_default_branch; then
+              from="$(git merge-base "origin/${DEFAULT_BRANCH}" "$to")"
+              echo "commitlint: from missing or not ancestor of to; using merge-base with origin/${DEFAULT_BRANCH} → ${from}"
+            else
+              echo "commitlint: from (${from}) is missing or not an ancestor of to (${to}), and no default branch" >&2
+              exit 1
+            fi
+          fi
+
+          if [[ "$from" == "$to" ]]; then
+            echo "commitlint: empty range ${from}..${to}; nothing to lint"
+            exit 0
+          fi
+
+          echo "Linting commits ${from}..${to}"
+          run_commitlint --from "$from" --to "$to"
 
       - name: Build identity (git describe)
         if: inputs.print-git-describe
